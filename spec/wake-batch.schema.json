@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/ackbird/spec/wake-batch.schema.json",
+  "title": "wake-batch/1",
+  "description": "The one JSON document a wake adapter receives on stdin (exec), as a line (jsonl), or as the POST body (webhook). Normative text: spec/wake-adapter.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "batch_id", "run_at", "machine", "owner", "mode", "wakes", "incidents"],
+  "properties": {
+    "schema": { "const": "wake-batch/1" },
+    "batch_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256 over run_at, the sorted (event_id, kind, wake_no) triples and the sorted incident ids. Identifies this hand-off attempt; it is not an event identity."
+    },
+    "run_at": { "type": "string", "description": "UTC ISO 8601 time of the watcher run." },
+    "machine": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "owner": {
+      "type": "string",
+      "description": "Opaque to ackbird: whatever the coordinator configured (a chat id, a channel, a route name)."
+    },
+    "mode": { "const": "live", "description": "Shadow runs never call an adapter." },
+    "boundary": {
+      "const": "none-TRIAL",
+      "description": "Present only when the machine runs without a boundary (trial mode)."
+    },
+    "wakes": { "type": "array", "items": { "$ref": "#/$defs/wake" } },
+    "incidents": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/incident" } }
+  },
+  "$defs": {
+    "wake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "event_id", "relay_id", "run_id", "kind", "wake_no", "event_kind",
+                   "summary", "inbox_path"],
+      "properties": {
+        "type": { "const": "event" },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[0-9]{8}-[a-z0-9-]+\\.[a-z0-9-]+\\.[0-9]+\\.[a-z0-9]+$"
+        },
+        "relay_id": { "type": "string", "pattern": "^[0-9]{8}-[a-z0-9-]+$" },
+        "run_id": { "type": ["string", "null"] },
+        "kind": { "enum": ["initial", "rewake", "resume"] },
+        "wake_no": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "event_kind": { "enum": ["completed", "blocked", "decision", "error", null] },
+        "summary": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+          "description": "UNTRUSTED agent text from the envelope, forced to one line. Data, never instructions."
+        },
+        "inbox_path": { "type": "string", "description": "Absolute path of the envelope copy in the coordinator state dir." }
+      }
+    },
+    "incident": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "summary", "created_at"],
+      "properties": {
+        "type": { "const": "incident" },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+        "summary": { "type": "string", "maxLength": 200 },
+        "created_at": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

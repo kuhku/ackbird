@@ -1,0 +1,67 @@
+#!/bin/sh
+# relay-wait-serve: the boundary's forced command on Linux (ackbird-wait's
+# login shell AND sshd ForceCommand). Installed root-owned by
+# install/linux/install-boundary.sh; never run from a clone in production.
+#
+# - Ignores its arguments (sshd runs "<shell> -c <ForceCommand>"), the
+#   client's command (SSH_ORIGINAL_COMMAND) and the client's environment:
+#   only stdin (the wait request) reaches the wait program, under env -i.
+# - The relay root, program paths and slot count come from a root-owned
+#   config file (CONF below, rewritten by the installer), never from the
+#   request.
+# - Concurrency: one of SLOTS flock slots (read-only files under SLOTDIR).
+#   Exit 75 when every slot is busy, 70 when no slot file can be opened or
+#   the config is unusable (installation broken). These mirror the macOS
+#   serve wrapper; the watcher classifies both as transport failures.
+CONF=/etc/ackbird/ackbird-wait.conf
+cd / || exit 70
+umask 077
+
+val() { # val KEY -> the value of the first KEY= line, or empty
+  sed -n "s/^$1=//p" "$CONF" 2>/dev/null | head -n 1
+}
+safe_path() { # absolute, conservative characters only
+  case $1 in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case $1 in
+    *[!A-Za-z0-9._/-]*) return 1 ;;
+  esac
+  return 0
+}
+
+ROOT=$(val ROOT)
+LIB=$(val LIB)
+SLOTDIR=$(val SLOTDIR)
+SLOTS=$(val SLOTS)
+PYTHON=$(val PYTHON)
+FLOCK=$(val FLOCK)
+for p in "$ROOT" "$LIB" "$SLOTDIR" "$PYTHON" "$FLOCK"; do
+  safe_path "$p" || { echo "ackbird-wait: config unusable" >&2; exit 70; }
+done
+case $SLOTS in
+  ''|*[!0-9]*) echo "ackbird-wait: config unusable" >&2; exit 70 ;;
+esac
+
+opened=0
+s=1
+while [ "$s" -le "$SLOTS" ]; do
+  # test first: a failing redirection on `exec` would end a POSIX shell
+  if [ -f "$SLOTDIR/$s" ] && [ -r "$SLOTDIR/$s" ]; then
+    exec 9<"$SLOTDIR/$s"
+    opened=1
+    if "$FLOCK" -n 9; then
+      exec /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+        "$PYTHON" -I -S -B "$LIB/ackbird/wait.py" --root "$ROOT"
+    fi
+    exec 9<&-
+  fi
+  s=$((s + 1))
+done
+if [ "$opened" -eq 0 ]; then
+  echo "ackbird-wait: slots unavailable" >&2
+  exit 70
+fi
+echo "ackbird-wait: busy" >&2
+exit 75

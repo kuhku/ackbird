@@ -1,0 +1,73 @@
+#!/bin/sh
+# ackbird: single CLI dispatcher. POSIX sh; runs the Python core in isolated
+# mode (python3 -I) so neither the current directory nor user site-packages
+# can shadow a module.
+#   ackbird wait [--root DIR]            long-poll an outbox (request on stdin)
+#   ackbird state <subcommand> ...       claim/ack state machine
+#   ackbird watch --once|--loop ...      watcher core
+#   ackbird relay open|close|list ...    relay manifests and watch registration
+#   ackbird mail-classify | reconcile | watchdog | verify   checks (docs/checks.md)
+#   ackbird emit ...                      sender CLI (skills/)
+#   ackbird incident list|ack             incidents (docs/checks.md)
+# Interpreter: $ACKBIRD_PYTHON (default python3, must be >= 3.9).
+set -u
+
+# Resolve this script's real location (follows symlinks without readlink -f,
+# which older macOS lacks).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || break
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd -P) || exit 2
+lib=$root/lib
+
+usage() {
+  cat <<'EOF'
+usage: ackbird <command> [args...]
+  wait [--root DIR]     stateless outbox long-poll (request JSON on stdin)
+  state <sub> ...       register | claim | ack | set-state | note-wake | gc
+  watch --once|--loop --machine M --owner O    one watcher run / daemon
+  relay open|close|list ...                    relay manifests and watches
+  mail-classify <envelope.json>                classify a secondary-route copy
+  reconcile                                    daily backstop checks
+  watchdog --relay <relay_id>                  per-relay silence check
+  verify <event_id>                            worker check before acting
+  emit --relay R --run ... --kind K --summary S   sender: publish one envelope
+  incident list [--all] | ack <id>             list / acknowledge incidents
+  selftest --machine M [--pin|--raise-incident] daily boundary self-test (Linux, macOS)
+  doctor                                       read-only coordinator health check
+  bench --machine M [--events N]               LOCAL wait-path timing (no network)
+EOF
+}
+
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+cmd=$1
+shift
+case $cmd in
+  wait|state|watch) mod=$cmd ;;
+  relay) mod=manifest ;;
+  mail-classify) mod=mailclass ;;
+  reconcile|watchdog|verify) mod=$cmd ;;
+  emit) mod=emit ;;
+  selftest) mod=selftest ;;
+  incident) mod=incident ;;
+  doctor|bench) mod=$cmd ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) echo "ackbird: unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+esac
+
+exec "${ACKBIRD_PYTHON:-python3}" -I -c '
+import sys
+if sys.version_info < (3, 9):
+    sys.stderr.write("ackbird: Python >= 3.9 required\n")
+    sys.exit(2)
+sys.path.insert(0, sys.argv[1])
+import importlib
+mod = importlib.import_module("ackbird." + sys.argv[2])
+sys.argv = ["ackbird " + sys.argv[2]] + sys.argv[3:]
+sys.exit(mod.main(sys.argv[1:]))
+' "$lib" "$mod" "$@"

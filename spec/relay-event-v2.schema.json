@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/ackbird/spec/relay-event-v2.schema.json",
+  "title": "relay-event/v2 envelope",
+  "description": "One completion notice written by an agent to its outbox. Normative text: docs/protocol.md. This schema covers the structural rules; three cross-field rules cannot be expressed here and are listed in $comment.",
+  "$comment": "Additional normative checks (implemented in lib/ackbird/envelope.py): (1) event_id = <relay_id>.<machine>.<state_seq>.<rand> with the relay, machine and seq parts equal to the relay_id, machine and state_seq fields; (2) occurred_at is a real calendar timestamp (e.g. no Feb 30, no second 60) and a numeric offset is at most 23:59; (3) the file is strict JSON: UTF-8, at most 16384 bytes, no NaN/Infinity, no duplicate keys.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "relay_id", "event_id", "owner_chat_id", "machine", "agent",
+    "run_id", "brief_version", "kind", "occurred_at", "source", "state_seq",
+    "report_location", "summary", "needs_user_action"
+  ],
+  "properties": {
+    "schema": { "const": "relay-event/v2" },
+    "relay_id": { "$ref": "#/$defs/relay_id" },
+    "event_id": { "$ref": "#/$defs/event_id" },
+    "owner_chat_id": {
+      "$ref": "#/$defs/token",
+      "description": "Opaque owner id the coordinator assigned to the relay. A claim only: the coordinator's manifest is authoritative."
+    },
+    "machine": { "$ref": "#/$defs/machine" },
+    "agent": {
+      "$ref": "#/$defs/token",
+      "description": "Agent kind (open set, e.g. claude-code, codex). Checked against the coordinator's manifest, not against a fixed list."
+    },
+    "run_id": { "$ref": "#/$defs/token", "description": "Issued by the coordinator per agent run." },
+    "brief_version": { "$ref": "#/$defs/token", "description": "String only; integers are invalid." },
+    "kind": { "enum": ["completed", "blocked", "decision", "error"] },
+    "occurred_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)$",
+      "description": "Seconds required, no fraction, explicit offset: any numeric +HH:MM/-HH:MM, or Z meaning +00:00."
+    },
+    "source": { "const": "ackbird-emit/1" },
+    "state_seq": { "type": "integer", "minimum": 1 },
+    "report_location": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["machine", "path"],
+          "properties": {
+            "machine": { "$ref": "#/$defs/machine" },
+            "path": { "type": "string", "pattern": "^/[^\\u0000]*$" },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "lines": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\r\\n]+$",
+      "description": "Single line, untrusted agent text."
+    },
+    "needs_user_action": { "type": "boolean" },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "options", "recommendation", "blocked_on"],
+      "properties": {
+        "question": { "type": ["string", "null"] },
+        "options": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "recommendation": { "type": ["string", "null"] },
+        "blocked_on": { "type": ["string", "null"] }
+      }
+    },
+    "related_event_id": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/event_id" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "enum": ["blocked", "decision"] } }, "required": ["kind"] },
+      "then": { "required": ["action"] },
+      "else": { "not": { "required": ["action"] } }
+    }
+  ],
+  "$defs": {
+    "relay_id": { "type": "string", "pattern": "^[0-9]{8}-[a-z0-9-]+$" },
+    "machine": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}-[a-z0-9-]+\\.[a-z0-9-]+\\.[1-9][0-9]*\\.[a-z0-9]{6,12}$"
+    },
+    "token": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" }
+  }
+}

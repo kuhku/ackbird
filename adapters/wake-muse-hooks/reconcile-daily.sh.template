@@ -1,0 +1,97 @@
+#!/bin/sh
+# EXAMPLE (Muse only): daily hook that runs `ackbird reconcile` at most once
+# per local day and delivers its findings to a human chat. This is the
+# second, independent route for incidents and bad health (reconcile I1/H1):
+# it does not go through the wake adapter, so it still works when that
+# adapter is the thing that is broken.
+#
+#   clean, or log-only findings      -> silent
+#   exit 1 (wake-worthy findings)    -> wake with the summary + finding lines
+#   inconclusive (exit 2, a named inconclusive check, or reconcile crashing)
+#                                    -> silent on days 1 and 2, wake on the
+#                                       3rd consecutive day
+#
+# Reconcile never marks incidents reported. Acknowledging them belongs to
+# the human reading this chat: fix the cause, then run
+# `ackbird incident ack <id>`. Until then I1/H1 findings repeat every day.
+#
+# Placeholders (see README.md): {{HOOK_RUNTIME_LIB}} {{ACKBIRD_BIN}}
+# {{ACKBIRD_STATE_DIR}} {{ACKBIRD_CONFIG}} {{RECONCILE_STATE_FILE}} {{TZ}}
+# Env: ACKBIRD_DRY_RUN=1 computes everything but saves no state (map your
+# runtime's dry-run flag onto it); ACKBIRD_TODAY=YYYY-MM-DD (tests only).
+set -u
+# shellcheck source=/dev/null
+. "{{HOOK_RUNTIME_LIB}}"
+ACKBIRD_STATE_DIR='{{ACKBIRD_STATE_DIR}}'
+ACKBIRD_CONFIG='{{ACKBIRD_CONFIG}}'
+export ACKBIRD_STATE_DIR ACKBIRD_CONFIG
+TODAY=${ACKBIRD_TODAY:-$(TZ='{{TZ}}' date +%Y-%m-%d)}
+
+FIELDS=$(python3 -I - '{{ACKBIRD_BIN}}' '{{RECONCILE_STATE_FILE}}' "$TODAY" "${ACKBIRD_DRY_RUN:-0}" <<'PY'
+import datetime, json, os, subprocess, sys
+binpath, state_file, today, dry = sys.argv[1:5]
+
+def out(decision, reason, payload):
+    print(decision)
+    print(" ".join(reason.split()))
+    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    sys.exit(0)
+
+try:
+    with open(state_file) as f:
+        st = json.load(f)
+    if not isinstance(st, dict):
+        st = {}
+except (OSError, ValueError):
+    st = {}
+last, inconsec = st.get("last_run"), st.get("inconsec_days") or 0
+if last == today:
+    out("silent", "reconcile already ran today (%s)" % today, {})
+try:
+    p = subprocess.run([binpath, "reconcile"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=900)
+    rc, text = p.returncode, p.stdout.decode("utf-8", "replace")
+except (OSError, subprocess.TimeoutExpired) as e:
+    rc, text = 127, "cannot run reconcile: %s" % e
+lines = text.splitlines()
+summary = ([l for l in lines if l.startswith("reconcile ")] or [None])[-1]
+findings = [l for l in lines if l.startswith("FINDING ")]
+wake_findings = [l for l in findings if "(log-only)" not in l]
+detail = [l for l in lines if l.startswith(("INFO ", "INCONCLUSIVE "))]
+inc_today = rc not in (0, 1) or summary is None
+if summary is not None:
+    field = [w for w in summary.split() if w.startswith("inconclusive=")]
+    if field and field[0] != "inconclusive=":
+        inc_today = True
+yesterday = (datetime.date.fromisoformat(today) - datetime.timedelta(days=1)).isoformat()
+if inc_today:
+    inconsec = inconsec + 1 if (last == yesterday and inconsec > 0) else 1
+else:
+    inconsec = 0
+if summary is None:
+    summary = "reconcile %s result=crash rc=%d: %s" % (today, rc, " ".join(" ".join(lines[-3:]).split())[:300])
+payload = {"summary": summary, "findings": findings, "detail": detail, "rc": rc,
+           "inconclusive_days": inconsec}
+if dry != "1":
+    os.makedirs(os.path.dirname(os.path.abspath(state_file)), exist_ok=True)
+    tmp = state_file + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"last_run": today, "inconsec_days": inconsec, "last_rc": rc,
+                   "last_summary": summary}, f)
+    os.replace(tmp, state_file)
+if rc == 1 and wake_findings:
+    out("wake", "relay reconcile: findings (%s)" % today, payload)
+if inc_today:
+    if inconsec >= 3:
+        out("wake", "relay reconcile inconclusive %d days running" % inconsec, payload)
+    out("silent", "reconcile inconclusive (rc=%d, day %d)" % (rc, inconsec), payload)
+out("silent", "reconcile clean (%s)" % today, payload)
+PY
+) || FIELDS=$(printf 'silent\nreconcile hook internal error\n{}')
+DECISION=$(printf '%s\n' "$FIELDS" | sed -n 1p)
+REASON=$(printf '%s\n' "$FIELDS" | sed -n 2p)
+PAYLOAD=$(printf '%s\n' "$FIELDS" | sed -n 3p)
+if [ "$DECISION" = "wake" ]; then
+  wake "$REASON" "$PAYLOAD"
+fi
+silent "$REASON" "$PAYLOAD"

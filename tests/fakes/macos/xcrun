@@ -1,0 +1,10 @@
+#!/bin/sh
+# TEST DOUBLE for xcrun: only `xcrun -f python3`. It prints $FAKE_XCRUN_PYTHON
+# (the "active developer dir" python of a fake provider), or fails like xcrun
+# does when no developer tools are selected.
+if [ "${1:-}" = -f ] && [ "${2:-}" = python3 ] && [ -n "${FAKE_XCRUN_PYTHON:-}" ]; then
+  printf '%s\n' "$FAKE_XCRUN_PYTHON"
+  exit 0
+fi
+echo "xcrun: error: unable to find utility \"${2:-}\", not a developer tool or in PATH" >&2
+exit 72

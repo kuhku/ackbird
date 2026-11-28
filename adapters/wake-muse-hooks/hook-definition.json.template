@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "ackbird-watch-{{MACHINE}}-{{OWNER_SHORT}}",
+  "enabled": true,
+  "script_path": "{{HOOK_SCRIPT_PATH}}",
+  "prompt": "{{WORKER_PROMPT_JSON_ESCAPED}}",
+  "poll_interval_secs": 5,
+  "script_timeout_secs": 60,
+  "delivery": {
+    "surface": "side_chat",
+    "to": "{{OWNER}}"
+  },
+  "presentation_locale": "{{LOCALE}}"
+}

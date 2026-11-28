@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-linux:
+    # Python 3.9 is pinned to ubuntu-22.04: setup-python cannot provision 3.9
+    # on the ubuntu-latest (24.04) runners, so that leg failed before the
+    # suite ran. 3.12 stays on ubuntu-latest.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.9"
+            os: ubuntu-22.04
+          - python: "3.12"
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: test suite
+        run: sh tests/run.sh python
+      - name: leak-check (public pattern pack; the private denylist never leaves its owner)
+        run: python tools/leak-check.py
+
+  test-macos:
+    # macOS: the runner's own /usr/bin/python3 is the Command Line Tools
+    # Python (3.9 on current images): exactly what a Mac sender runs. No
+    # setup-python, whose 3.9 builds may not exist for the arm64 runners. If
+    # an image ever ships a newer CLT Python, the job still runs (>= 3.9).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: interpreter
+        run: /usr/bin/python3 -c 'import sys; print(sys.version); sys.exit(0 if sys.version_info >= (3, 9) else 1)'
+      - name: test suite
+        run: sh tests/run.sh /usr/bin/python3
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck (preinstalled on the ubuntu runners)
+        run: |
+          shellcheck --version
+          shellcheck bin/ackbird bin/relay-wait-serve bin/relay-wait-serve-macos.sh \
+            install/sender.sh install/coordinator.sh \
+            install/linux/common.sh install/linux/install-boundary.sh \
+            install/linux/update-boundary.sh install/linux/collect-integrity.sh \
+            install/macos/install-boundary.sh install/macos/collect-integrity.sh \
+            tests/run.sh tests/fakes/fake-ssh tests/fakes/fake-adapter tests/fakes/macos/xcrun \
+            tests/fakes/macos/python3-shim

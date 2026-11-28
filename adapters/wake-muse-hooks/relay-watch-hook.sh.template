@@ -1,0 +1,50 @@
+#!/bin/sh
+# EXAMPLE (Muse only): hook wrapper running the ackbird watcher for ONE
+# (machine, owner) pair. Muse hooks deliver to one fixed chat, so install one
+# rendered copy of this file (and one hook definition) per pair.
+#
+# Placeholders, replaced when rendering (see README.md):
+#   {{HOOK_RUNTIME_LIB}}   the host's hook runtime library (defines wake / silent)
+#   {{ACKBIRD_BIN}}        absolute path of bin/ackbird
+#   {{ACKBIRD_STATE_DIR}}  coordinator state dir
+#   {{ACKBIRD_CONFIG}}     config file; its [wake] table must be: adapter = "decision"
+#   {{MACHINE}}            machine label, e.g. sender-a
+#   {{OWNER}}              owner id the relays were opened with (opaque)
+#
+# Contract: the watcher prints one decision JSON line. With the "decision"
+# adapter, printing it IS the hand-off: the watcher records the wakes right
+# after, so this script must pass a "wake" decision to the runtime and exit.
+# Anything unexpected falls back to silent; owed wakes are then re-offered.
+set -u
+# shellcheck source=/dev/null
+. "{{HOOK_RUNTIME_LIB}}"
+ACKBIRD_STATE_DIR='{{ACKBIRD_STATE_DIR}}'
+ACKBIRD_CONFIG='{{ACKBIRD_CONFIG}}'
+export ACKBIRD_STATE_DIR ACKBIRD_CONFIG
+
+OUT=$('{{ACKBIRD_BIN}}' watch --once --machine '{{MACHINE}}' --owner '{{OWNER}}' 2>/dev/null) || OUT=''
+# Three lines out: decision, reason (one line), payload (compact JSON batch).
+FIELDS=$(printf '%s\n' "$OUT" | python3 -I -c '
+import json, sys
+d = {}
+for line in sys.stdin:
+    line = line.strip()
+    if line:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            d = {}
+dec = d.get("decision") if d.get("decision") in ("wake", "silent") else "silent"
+reason = " ".join(str(d.get("reason") or "ackbird watch gave no decision").split())
+batch = d.get("batch") if dec == "wake" and isinstance(d.get("batch"), dict) else {}
+print(dec)
+print(reason)
+print(json.dumps(batch, ensure_ascii=False, separators=(",", ":")))
+') || FIELDS=$(printf 'silent\nackbird watch output unreadable\n{}')
+DECISION=$(printf '%s\n' "$FIELDS" | sed -n 1p)
+REASON=$(printf '%s\n' "$FIELDS" | sed -n 2p)
+PAYLOAD=$(printf '%s\n' "$FIELDS" | sed -n 3p)
+if [ "$DECISION" = "wake" ]; then
+  wake "$REASON" "$PAYLOAD"
+fi
+silent "$REASON" '{}'

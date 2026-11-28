@@ -1,0 +1,18 @@
+#!/bin/sh
+# Fake ssh for the watcher tests: no network, no real ssh. Appends its argv
+# (one line) to $FAKE_SSH_LOG, then behaves per $FAKE_SSH_MODE:
+#   wait (default)  run `ackbird wait --root $FAKE_RELAY_ROOT` (stdin passes through)
+#   hostkey | auth | timeout | refused   print the matching ssh error, exit 255
+#   noend           consume stdin, print nothing, exit 0 (missing end line)
+#   hang            sleep longer than any ssh cap
+printf '%s\n' "$*" >> "${FAKE_SSH_LOG:?}"
+case ${FAKE_SSH_MODE:-wait} in
+  wait) exec "${ACKBIRD_BIN:?}" wait --root "${FAKE_RELAY_ROOT:?}" ;;
+  hostkey) echo "Host key verification failed." >&2; exit 255 ;;
+  auth) echo "sender-a@192.0.2.10: Permission denied (publickey)." >&2; exit 255 ;;
+  timeout) echo "ssh: connect to host 192.0.2.10 port 2222: Connection timed out" >&2; exit 255 ;;
+  refused) echo "ssh: connect to host 192.0.2.10 port 2222: Connection refused" >&2; exit 255 ;;
+  noend) cat >/dev/null; exit 0 ;;
+  hang) sleep 30; exit 0 ;;
+  *) echo "fake-ssh: unknown mode" >&2; exit 99 ;;
+esac

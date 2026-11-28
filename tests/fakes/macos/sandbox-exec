@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""TEST DOUBLE for macOS sandbox-exec (mock mode of install/macos/install-boundary.sh).
+
+  sandbox-exec -f <profile> <python> [-I -S -B] (<script> | -c <code>) [args...]
+
+It parses the profile the installer generated (allow/deny rules with
+literal/subpath/prefix/regex filters) and runs the target Python with an audit
+hook (PEP 578) that enforces those rules on the operations Python reports:
+file opens (read vs write), directory listings, writes of any kind (mkdir,
+remove, rename, ...), sockets and process creation. Paths are resolved with
+realpath first, as Seatbelt checks the resolved vnode path. stat() is not
+audited, which matches bsd.sb (metadata of every path is visible).
+It is NOT Seatbelt: it only enforces what the generated profile says, the way
+the profile's rules read. A fault switches a category off, to test that the
+gates notice: allow_read, allow_write, deny_outbox, and allow_read_ssh (only
+direct reads under a .ssh directory, which the wait chain never makes). Writes
+follow the profile's write rules in order, the last matching rule winning
+(deny by default), so a profile that allows a write is caught. It is read from
+FAKE_SBX_FAULT, or from a file "sbx-fault" next to this program's PATH entry
+(the boundary's launcher scrubs the environment with env -i).
+An interpreter with a "<exe>.deps" sidecar file (the tests' fake Python
+provider) has those files "mapped by the loader" first: each must be readable
+under the profile, or the run aborts like dyld does (exit 134).
+"""
+import json
+import os
+import re
+import sys
+
+BOOT = r'''
+import errno, json, os, re, sys
+_R = json.loads(sys.argv.pop(1))
+_MODE = sys.argv.pop(1)
+_FAULT = sys.argv.pop(1)
+
+def _match(rp, rules):
+    for kind, val in rules:
+        if kind == "literal" and rp == val:
+            return True
+        if kind == "subpath" and (rp == val or rp.startswith(val.rstrip("/") + "/")):
+            return True
+        if kind == "prefix" and rp.startswith(val):
+            return True
+        if kind == "regex" and re.search(val, rp):
+            return True
+    return False
+
+def _write_ok(rp):
+    ok = False
+    for action, filters in _R["write"]:
+        if not filters or _match(rp, [tuple(f) for f in filters]):
+            ok = action == "allow"
+    return ok
+
+def _deny(what):
+    raise PermissionError(errno.EPERM, "Operation not permitted (sandbox: %s)" % what)
+
+def _path(p):
+    if isinstance(p, bytes):
+        p = p.decode("utf-8", "surrogateescape")
+    if p is None:
+        p = "."
+    return os.path.realpath(os.fspath(p))
+
+_WFLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+_WRITES = {"os.mkdir", "os.rmdir", "os.remove", "os.rename", "os.symlink", "os.link", "os.chmod",
+           "os.chown", "os.truncate", "os.utime", "shutil.rmtree", "shutil.copyfile", "shutil.move"}
+_PROCS = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty"}
+_NET = {"socket.connect", "socket.bind", "socket.sendto", "socket.sendmsg"}
+
+def _hook(event, args):
+    if event == "open":
+        path, mode, flags = args
+        if isinstance(path, int):
+            return
+        rp = _path(path)
+        if rp.startswith("/dev/"):
+            return
+        write = (mode is not None and any(c in str(mode) for c in "wax+")) or bool((flags or 0) & _WFLAGS)
+        if write:
+            if _FAULT != "allow_write" and not _write_ok(rp):
+                _deny("file-write %s" % rp)
+        elif _FAULT == "allow_read_ssh" and "/.ssh/" in rp:
+            return
+        elif _FAULT != "allow_read" and not _match(rp, _R["read"]):
+            _deny("file-read-data %s" % rp)
+    elif event in ("os.listdir", "os.scandir"):
+        rp = _path(args[0] if args else None)
+        if _FAULT != "allow_read" and not _match(rp, _R["read"]):
+            _deny("file-read-data %s" % rp)
+    elif event in _WRITES:
+        a0 = args[0] if args and isinstance(args[0], (str, bytes, os.PathLike)) else None
+        if _FAULT != "allow_write" and not (a0 is not None and _write_ok(_path(a0))):
+            _deny(event)
+    elif event in _PROCS:
+        _deny("process " + event)
+    elif event in _NET:
+        _deny("network " + event)
+
+sys.addaudithook(_hook)
+if _MODE == "c":
+    _code = sys.argv.pop(1)
+    sys.argv[0] = "-c"
+    exec(compile(_code, "<string>", "exec"), {"__name__": "__main__"})
+else:
+    import runpy
+    _script = sys.argv.pop(1)
+    sys.argv[0] = _script
+    runpy.run_path(_script, run_name="__main__")
+'''
+
+FILTER = re.compile(r'\((literal|subpath|prefix|regex)\s+(#?)"((?:[^"\\]|\\.)*)"\)')
+
+
+def _match_host(rp, rules):
+    for kind, val in rules:
+        if kind == "literal" and rp == val:
+            return True
+        if kind == "subpath" and (rp == val or rp.startswith(val.rstrip("/") + "/")):
+            return True
+        if kind == "prefix" and rp.startswith(val):
+            return True
+        if kind == "regex" and re.search(val, rp):
+            return True
+    return False
+
+
+def parse(profile):
+    text = open(profile, encoding="utf-8").read()
+    text = "\n".join(l.split(";;")[0] for l in text.splitlines())
+    rules = {"read": [], "exec": [], "write": []}
+    depth, start, forms = 0, None, []
+    for i, c in enumerate(text):           # top-level forms
+        if c == "(":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                forms.append(text[start:i + 1])
+    for f in forms:
+        m = re.match(r"\((allow|deny)\s+([a-z*-]+)", f)
+        if not m:
+            continue
+        op = m.group(2)
+        filters = [(k, v.replace('\\"', '"')) for k, _, v in FILTER.findall(f)]
+        if op.startswith("file-write"):
+            rules["write"].append((m.group(1), filters))
+        if m.group(1) != "allow":
+            continue
+        if op in ("file-read*", "file-read-data"):
+            rules["read"] += filters
+        elif op == "process-exec":
+            rules["exec"] += filters
+    return rules
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) < 3 or a[0] != "-f":
+        sys.stderr.write("usage: sandbox-exec -f profile command...\n")
+        return 64
+    fault = os.environ.get("FAKE_SBX_FAULT", "")
+    ff = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "sbx-fault")
+    if not fault and os.path.exists(ff):
+        fault = open(ff).read().strip()
+    rules = parse(a[1])
+    if fault == "deny_outbox":
+        rules["read"] = [r for r in rules["read"] if r[0] != "regex"]
+    cmd = a[2:]
+    py = os.path.realpath(cmd[0])
+    # the loader: an interpreter with a "<exe>.deps" sidecar (a fake provider's
+    # python) maps those files (its dylibs/frameworks) before any Python runs;
+    # each must be readable under the profile, as dyld's reads are under Seatbelt
+    deps = py + ".deps"
+    if os.path.exists(deps):
+        for line in open(deps, encoding="utf-8"):
+            dep = line.strip()
+            if dep and not _match_host(os.path.realpath(dep), rules["read"]):
+                sys.stderr.write("dyld: Library not loaded: %s (Operation not permitted)\n" % dep)
+                return 134
+    ok = any((k == "literal" and os.path.realpath(v) == py) or
+             (k == "subpath" and py.startswith(os.path.realpath(v).rstrip("/") + "/")) for k, v in rules["exec"])
+    if not ok:
+        sys.stderr.write("sandbox-exec: execvp() of '%s' failed: Operation not permitted\n" % cmd[0])
+        return 71
+    i, flags = 1, []
+    while i < len(cmd) and cmd[i].startswith("-") and cmd[i] != "-c":
+        flags.append(cmd[i])
+        i += 1
+    if i < len(cmd) and cmd[i] == "-c":
+        mode, rest = "c", cmd[i + 1:]
+    else:
+        mode, rest = "s", cmd[i:]
+    os.execv(cmd[0], [cmd[0]] + flags + ["-c", BOOT, json.dumps(rules), mode, fault] + rest)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

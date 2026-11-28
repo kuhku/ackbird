@@ -1,0 +1,11 @@
+#!/bin/sh
+# TEST DOUBLE for macOS's /usr/bin/python3: an xcrun shim. Like the real one it
+# runs the python3 of the active developer dir, and refuses when DEVELOPER_DIR
+# names a directory without usr/bin/xcrun (the failure seen on a real Mac when
+# a test exported a fake DEVELOPER_DIR). $FAKE_SHIM_PYTHON is the interpreter
+# it stands for.
+if [ -n "${DEVELOPER_DIR:-}" ] && [ ! -x "$DEVELOPER_DIR/usr/bin/xcrun" ]; then
+  echo "xcrun: error: missing xcrun at: $DEVELOPER_DIR/usr/bin/xcrun" >&2
+  exit 1
+fi
+exec "${FAKE_SHIM_PYTHON:?the shim needs FAKE_SHIM_PYTHON}" "$@"

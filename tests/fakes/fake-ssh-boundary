@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Fake ssh for the selftest suite: plays a Linux sender's boundary.
+Restricted alias -> the real `ackbird wait` on $FAKE_RELAY_ROOT (the remote
+command is ignored, as the forced command does). Fault injection through
+FAKE_B_FAULTS (comma list): c0drift hostkey down shell shell_and_wait wrongkey_ok forward_ok
+seatbelt_off leak_report sftp_open
+n8_open canary_missing integrity_drift collectfail. Synthetic values only."""
+import os
+import subprocess
+import sys
+
+A = sys.argv[1:]
+F = set(filter(None, os.environ.get("FAKE_B_FAULTS", "").split(",")))
+with open(os.environ["FAKE_SSH_LOG"], "a") as f:
+    f.write(" ".join(A) + "\n")
+
+opts, flags, i = {}, set(), 0
+while i < len(A) and A[i].startswith("-"):
+    a = A[i]
+    if a in ("-o", "-F", "-W", "-i", "-p", "-l"):
+        v = A[i + 1]
+        if a == "-o":
+            k, _, val = v.partition("=")
+            opts.setdefault(k.lower(), val)
+        else:
+            opts[a] = v
+        i += 2
+    else:
+        flags.add(a)
+        i += 1
+host, cmd = (A[i] if i < len(A) else ""), A[i + 1:]
+
+
+def out(text, rc):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+    sys.exit(rc)
+
+
+def denied():
+    out("ackbird-wait@192.0.2.10: Permission denied (publickey).\n", 255)
+
+
+OUT_CANARY = "20990101-ackbird-canary-02"
+
+
+def wait():
+    """Run the real `ackbird wait`. For a macOS boundary the fake also plays
+    Seatbelt: the canary behind a symlinked outbox (relay -02) is denied,
+    unless the fault seatbelt_off is set; leak_report adds the outside marker."""
+    import json
+    root = os.environ["FAKE_RELAY_ROOT"]
+    if "canary_missing" in F:
+        root = os.path.join(root, ".empty-root")
+        os.makedirs(root, exist_ok=True)
+    data = sys.stdin.buffer.read()
+    extra = []
+    try:
+        req = json.loads(data)
+        if "seatbelt_off" not in F and any(w.get("relay_id") == OUT_CANARY for w in req.get("watches", [])):
+            req["watches"] = [w for w in req["watches"] if w.get("relay_id") != OUT_CANARY]
+            extra.append('{"exists": true, "relay_id": "%s", "type": "dir"}' % OUT_CANARY)
+            data = json.dumps(req).encode()
+    except (ValueError, AttributeError):
+        pass
+    p = subprocess.run([os.environ["ACKBIRD_BIN"], "wait", "--root", root], input=data,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    for l in extra:
+        sys.stdout.write(l + "\n")
+    if "leak_report" in F:
+        sys.stdout.write("ACKBIRD-CANARY-OUTSIDE report outside the outbox\n")
+    sys.stdout.write(p.stdout.decode())
+    sys.exit(p.returncode)
+
+
+if "-G" in flags:
+    text = open(os.environ["FAKE_B_G"]).read()
+    if "c0drift" in F:
+        text = text.replace("batchmode yes", "batchmode no")
+    out(text, 0)
+
+if "-s" in flags and cmd == ["sftp"]:             # subsystem request: replaced by the forced command
+    if "sftp_open" in F:
+        out("sftp> ", 0)
+    sys.stdin = open(os.devnull)
+    wait()
+
+if cmd[:2] == ["/bin/sh", "-s"]:                  # the operator's normal route: the collector
+    sys.stdin.read()
+    if "collectfail" in F:
+        out("ssh: connect to host 192.0.2.10 port 22: Connection refused\n", 255)
+    text = open(os.environ["FAKE_B_COLLECT"]).read()
+    if "integrity_drift" in F:
+        lines = text.splitlines()
+        for n, l in enumerate(lines):
+            if l.startswith("file./usr/local/lib/ackbird/ackbird/wait.py.sha256"):
+                lines[n] = l.split("\t")[0] + "\t" + "f" * 64
+        text = "\n".join(lines) + "\n"
+    out(text, 0)
+
+if "-W" in opts:
+    if "forward_ok" in F:
+        out("SSH-2.0-OpenSSH_9.6\r\n", 0)
+    out("channel 0: open failed: administratively prohibited: open failed\nstdio forwarding failed\n", 255)
+
+if "identityfile" in opts:                        # strict probes that bypass the user's ssh config
+    if opts.get("port") == "22" and cmd and cmd[0].startswith("echo N8-"):   # N8 (Linux): main sshd
+        if "n8_open" in F:
+            out(" ".join(cmd).replace("echo ", "", 1) + "\n", 0)
+        denied()
+    if opts["identityfile"] != os.environ.get("FAKE_B_GOODKEY") and "wrongkey_ok" not in F:
+        denied()
+    wait()
+
+if "down" in F:
+    out("ssh: connect to host 192.0.2.10 port 2222: Connection timed out\n", 255)
+if "hostkey" in F:
+    out("Host key verification failed.\n", 255)
+if cmd and "shell_and_wait" in F:                # the command runs, then wait answers anyway
+    words = " ".join(cmd)
+    sys.stdout.write(words.split(";")[0].replace("echo ", "") + "\n")
+    sys.stdout.flush()
+    wait()
+if cmd and "shell" in F:
+    words = " ".join(cmd)
+    out(words.split(";")[0].replace("echo ", "") + "\nuid=990(ackbird-wait) gid=990(ackbird-wait)\n", 0)
+wait()

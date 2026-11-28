@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""TEST DOUBLE for flock(1) on hosts without util-linux (macOS): `flock [-n] FD`.
+Standalone on purpose: the installed wrapper runs it under the client's
+scrubbed environment, so it must need no environment variable at all
+(W8: the multi-call fake read ACKBIRD_INSTALL_PREFIX at import, died with
+KeyError, and every slot looked contended, so the wrapper said "busy")."""
+import fcntl
+import sys
+
+
+def main(argv):
+    nb = "-n" in argv
+    fds = [a for a in argv if a.isdigit()]
+    if len(fds) != 1:
+        sys.stderr.write("flock (fake): usage: flock [-n] FD\n")
+        return 64
+    try:
+        fcntl.flock(int(fds[0]), fcntl.LOCK_EX | (fcntl.LOCK_NB if nb else 0))
+    except BlockingIOError:
+        return 1
+    except OSError as e:
+        sys.stderr.write("flock (fake): %s\n" % e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fake exec wake adapter: appends the batch (stdin) as one line to
+# $FAKE_ADAPTER_OUT, sleeps $FAKE_ADAPTER_SLEEP seconds (default 0), prints
+# $FAKE_ADAPTER_PRINT bytes of noise, exits with the first line of
+# $FAKE_ADAPTER_RC_FILE (default 0).
+body=$(cat)
+printf '%s\n' "$body" >> "${FAKE_ADAPTER_OUT:?}"
+sleep "${FAKE_ADAPTER_SLEEP:-0}"
+n=${FAKE_ADAPTER_PRINT:-0}
+[ "$n" -gt 0 ] && head -c "$n" /dev/zero | tr '\0' 'z'
+rc=0
+[ -n "${FAKE_ADAPTER_RC_FILE:-}" ] && [ -f "$FAKE_ADAPTER_RC_FILE" ] && rc=$(head -n 1 "$FAKE_ADAPTER_RC_FILE")
+exit "$rc"

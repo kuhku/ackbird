@@ -1,0 +1,27 @@
+# leak-check allowlist: expected hits of the PUBLIC pattern pack.
+#   <path-glob>  <category>  [<regex the matched text must match>]
+# Keep it narrow: name the file, the category and, where it helps, the value.
+# Values are written as escapes (\N{...} names, [:]) so this file itself holds none.
+# The private denylist never has an allowlist: a denylist hit is always a leak.
+
+# the Japanese README, and the English README's language switch
+README.ja.md                    cjk
+README.md                       cjk       ^\N{CJK UNIFIED IDEOGRAPH-65E5}\N{CJK UNIFIED IDEOGRAPH-672C}\N{CJK UNIFIED IDEOGRAPH-8A9E}\N{CJK UNIFIED IDEOGRAPH-7248}$
+tests/test_docs.py              cjk       ^\N{CJK UNIFIED IDEOGRAPH-65E5}\N{CJK UNIFIED IDEOGRAPH-672C}\N{CJK UNIFIED IDEOGRAPH-8A9E}\N{CJK UNIFIED IDEOGRAPH-7248}$
+# a non-ASCII summary as a protocol example, and the unit tests' non-ASCII fixtures
+docs/protocol.md                cjk       ^\N{HIRAGANA LETTER A}$
+tests/test_envelope.py          cjk
+tests/test_state.py             cjk
+# the public pattern pack defines the ranges and prefixes it looks for
+tests/scrub.py                  cjk
+tests/scrub.py                  tailnet-ipv6   ^fd7a[:]115c[:]a1e0[:]$
+# the scrub self-test plants one synthetic seed per category on purpose
+tests/test_incident_skills.py   uuid
+tests/test_incident_skills.py   cgnat-ipv4
+tests/test_incident_skills.py   ipv4
+tests/test_incident_skills.py   ts-net
+tests/test_incident_skills.py   real-relay-id
+tests/test_incident_skills.py   users-home
+tests/test_incident_skills.py   home
+tests/test_incident_skills.py   email     ^someone@corp-mail\.test\.dev$
+tests/test_incident_skills.py   cjk
