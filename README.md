@@ -20,7 +20,7 @@ someone acknowledges the notice.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph sender["Sender host"]
     agent["Agent"] -->|"ackbird emit"| outbox[("Outbox<br/>~/relay/#lt;relay#gt;/outbox/")]
     subgraph boundary["Boundary<br/>Linux: second sshd + systemd namespace<br/>macOS: forced command + Seatbelt"]

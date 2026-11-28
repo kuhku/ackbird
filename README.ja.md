@@ -12,7 +12,7 @@ ackbird は、別のマシンで動いているコーディングエージェン
 ## 仕組み
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph sender["送信側ホスト"]
     agent["エージェント"] -->|"ackbird emit"| outbox[("outbox<br/>~/relay/#lt;relay#gt;/outbox/")]
     subgraph boundary["境界<br/>Linux: 専用の第 2 sshd + systemd 名前空間<br/>macOS: 強制コマンド + Seatbelt"]
