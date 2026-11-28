@@ -1,29 +1,31 @@
 # ackbird
 
-[English](README.md)
+**別のマシンで動くコーディングエージェントからの完了通知を、読み取り専用の SSH 境界越しにポーリングで受け取ります。**
 
-**ステータス:** v0.1（プレリリース）。**ライセンス:** MIT。
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/kuhku/ackbird/actions/workflows/ci.yml/badge.svg)](https://github.com/kuhku/ackbird/actions/workflows/ci.yml)
+
+[English](README.md) · **ステータス:** v0.1（プレリリース） · **ライセンス:** MIT
 
 ackbird は、別のマシンで動いているコーディングエージェントが、作業を終えた・行き詰まった・判断を求めている・失敗した、ということを知らせるツールです。「送信側（sender）」マシンのエージェントにタスクを渡して、その場を離れて構いません。作業が終わると、エージェントは小さな通知（*エンベロープ*）をひとつ、作業のそばにある outbox に書き込みます。「コーディネーター（coordinator）」マシンは、その outbox に向けて SSH 越しのロングポールを 1 本張り続けます。使う鍵は、読み取り専用の待機プログラムしか実行できません。通知が現れると、コーディネーターは *wake アダプター*（チャット、スクリプト、Webhook、ファイル）を通じて、対応すべき相手を起こします。誰かがその通知を確認（ack）するまで、起こし直しを続け、最後にはエスカレーションします。
 
-```
- 送信側マシン                                     コーディネーターマシン
- ─────────────────                               ──────────────────────────────
- エージェント ──ackbird emit──> ~/relay/<relay>/outbox/
-                                │
-                                │  制限付き SSH 鍵: 強制コマンド、
-                                │  読み取り専用の `ackbird wait`（ロングポール）
-                                ▼
-                        境界（Linux: 専用の第 2 sshd + systemd 名前空間、
-                              macOS: 強制コマンド + Seatbelt）
-                                │
-                                └──────────────>  ackbird watch ──> 状態ディレクトリ
-                                                       │          （claim / ack、
-                                                       │           重複排除、インシデント）
-                                                       ▼
-                                                  wake アダプター ──> あなた / チャット /
-                                                  （jsonl、exec、       スクリプト /
-                                                   webhook など）       Webhook
+## 仕組み
+
+```mermaid
+flowchart LR
+  subgraph sender["送信側ホスト"]
+    agent["エージェント"] -->|"ackbird emit"| outbox[("outbox<br/>~/relay/#lt;relay#gt;/outbox/")]
+    subgraph boundary["境界<br/>Linux: 専用の第 2 sshd + systemd 名前空間<br/>macOS: 強制コマンド + Seatbelt"]
+      wait["ackbird wait<br/>読み取り専用のロングポール"]
+    end
+    outbox --> wait
+  end
+  subgraph coordinator["コーディネーター"]
+    watch["ackbird watch"] --> state[("状態ディレクトリ<br/>claim / ack、重複排除、インシデント")]
+    watch --> adapter["wake アダプター<br/>jsonl、exec、webhook など"]
+  end
+  wait -->|"制限付き SSH 鍵、強制コマンド"| watch
+  adapter --> human["あなた、チャット、スクリプト、Webhook"]
 ```
 
 ## ひとことで言うと
@@ -130,16 +132,16 @@ ackbird state ack <event_id> run-01 outbox
 
 | ドキュメント | 内容 |
 |---|---|
-| docs/concept.md | 解決する問題、設計、ackbird ではないもの |
-| docs/setup.md | 全手順: コーディネーター、送信側、両方の境界、スケジューリング、アンインストール |
-| docs/operations.md | インシデント、doctor、reconcile、鍵のローテーション、更新、バックアップ |
-| docs/adapters.md | wake アダプターの契約、同梱のアダプター、独自アダプターの書き方 |
-| docs/config.md | 設定ファイル |
-| docs/checks.md | mail-classify、reconcile、watchdog、verify、incident、selftest、doctor、bench |
-| docs/security-model.md | 境界が何を、どのように守るか、そして明記された限界 |
-| docs/protocol.md | エンベロープ、識別子、配送と状態の意味論（規範） |
-| spec/ | JSON Schema、wait プロトコル、wake アダプターの契約（規範） |
+| [docs/concept.md](docs/concept.md) | 解決する問題、設計、ackbird ではないもの |
+| [docs/setup.md](docs/setup.md) | 全手順: コーディネーター、送信側、両方の境界、スケジューリング、アンインストール |
+| [docs/operations.md](docs/operations.md) | インシデント、doctor、reconcile、鍵のローテーション、更新、バックアップ |
+| [docs/adapters.md](docs/adapters.md) | wake アダプターの契約、同梱のアダプター、独自アダプターの書き方 |
+| [docs/config.md](docs/config.md) | 設定ファイル |
+| [docs/checks.md](docs/checks.md) | mail-classify、reconcile、watchdog、verify、incident、selftest、doctor、bench |
+| [docs/security-model.md](docs/security-model.md) | 境界が何を、どのように守るか、そして明記された限界 |
+| [docs/protocol.md](docs/protocol.md) | エンベロープ、識別子、配送と状態の意味論（規範） |
+| [spec/](spec/) | JSON Schema、wait プロトコル、wake アダプターの契約（規範） |
 
 ## ライセンス
 
-MIT。LICENSE を参照してください。
+MIT。[LICENSE](LICENSE) を参照してください。

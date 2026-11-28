@@ -170,27 +170,28 @@ sha256: 8beb24c346a5e5dd538395714aa1b374960184517695eed42e753000def3773e
 
 ## 4. Envelope lifecycle
 
-```
-sender                          sender outbox                coordinator state dir
-──────                          ─────────────                ─────────────────────
-lock outbox/.lock
-allocate state_seq, event_id
-write <eid>.json (temp+rename) ─▶ <eid>.json
-delivery.jsonl: attempt_started
-[optional secondary route] ─────────────────────────────────▶ (secondary copy)
-                                      ▲
-                       wait (long-poll, read-only) ◀── watcher
-                                      │
-                                      └─ event line ─▶ state register outbox
-                                                        pending/<eid>.json  (discovered)
-                                                        inbox/<eid>.json    (envelope)
-                                                     wake adapter exit 0 → note-wake (woken)
-                                                     worker: state claim  (claimed)
-                                                             verify against manifest
-                                                             act
-                                                             state ack <eid> <run_id> <via>
-                                                        processed.jsonl += record
-                                                        pending/<eid>.json removed
+```mermaid
+sequenceDiagram
+  participant S as Sender (ackbird emit)
+  participant O as Sender outbox
+  participant W as Watcher (coordinator)
+  participant D as Coordinator state dir
+  participant K as Worker
+  S->>S: lock outbox/.lock, allocate state_seq and event_id
+  S->>O: write #lt;eid#gt;.json (temp + rename)
+  S->>O: delivery.jsonl: attempt_started
+  opt optional secondary route
+    S-->>D: secondary copy
+  end
+  W->>O: wait (long-poll, read-only)
+  O-->>W: event line
+  W->>D: state register outbox: pending/#lt;eid#gt;.json (discovered), inbox/#lt;eid#gt;.json (envelope)
+  W->>D: wake adapter exit 0, then note-wake (woken)
+  K->>D: state claim (claimed)
+  K->>D: verify against the manifest
+  K->>K: act
+  K->>D: state ack #lt;eid#gt; #lt;run_id#gt; #lt;via#gt;
+  D->>D: processed.jsonl += record, pending/#lt;eid#gt;.json removed
 ```
 
 ### 4.1 Sender
@@ -253,12 +254,15 @@ instructions are in `skills/`).
 
 ### 4.3 Pending states
 
+```mermaid
+flowchart LR
+  discovered -->|"note-wake live"| woken
+  discovered -->|"note-wake shadow"| shadow
+  shadow -->|"note-wake live"| woken
+  discovered -->|"claim"| claimed
 ```
-discovered ──note-wake live──▶ woken
-     │      ──note-wake shadow─▶ shadow ──note-wake live──▶ woken
-     └──────────── claim ──────────────────────────────────▶ claimed
-set-state may also write escalated (watcher policy).
-```
+
+`set-state` may also write `escalated` (watcher policy).
 
 - `note-wake` changes the state only while the record is unclaimed and in
   `discovered`, `shadow` or `woken`. It always appends to `wakes[]`.

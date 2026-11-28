@@ -1,8 +1,11 @@
 # ackbird
 
-[日本語版](README.ja.md)
+**Completion notices from coding agents on other machines, polled through a read-only SSH boundary.**
 
-**Status:** v0.1 (pre-release). **License:** MIT.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/kuhku/ackbird/actions/workflows/ci.yml/badge.svg)](https://github.com/kuhku/ackbird/actions/workflows/ci.yml)
+
+[日本語版](README.ja.md) · **Status:** v0.1 (pre-release) · **License:** MIT
 
 ackbird tells you when a coding agent on another machine has finished,
 blocked, needs a decision or failed. You hand an agent a task on a "sender"
@@ -14,24 +17,23 @@ coordinator wakes whoever should act, through a *wake adapter*: a chat, a
 script, a webhook or a file. It keeps re-waking and finally escalates until
 someone acknowledges the notice.
 
-```
- sender machine                                  coordinator machine
- ─────────────────                               ──────────────────────────────
- agent ──ackbird emit──> ~/relay/<relay>/outbox/
-                                │
-                                │  restricted SSH key: forced command,
-                                │  read-only `ackbird wait` (long-poll)
-                                ▼
-                        boundary (Linux: second sshd + systemd namespace;
-                                  macOS: forced command + Seatbelt)
-                                │
-                                └──────────────>  ackbird watch ──> state dir
-                                                       │          (claim / ack,
-                                                       │           dedup, incidents)
-                                                       ▼
-                                                  wake adapter ──> you / a chat /
-                                                  (jsonl, exec,      a script /
-                                                   webhook, ...)     a webhook
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph sender["Sender host"]
+    agent["Agent"] -->|"ackbird emit"| outbox[("Outbox<br/>~/relay/#lt;relay#gt;/outbox/")]
+    subgraph boundary["Boundary<br/>Linux: second sshd + systemd namespace<br/>macOS: forced command + Seatbelt"]
+      wait["ackbird wait<br/>read-only long-poll"]
+    end
+    outbox --> wait
+  end
+  subgraph coordinator["Coordinator"]
+    watch["ackbird watch"] --> state[("State dir<br/>claim / ack, dedup, incidents")]
+    watch --> adapter["Wake adapter<br/>jsonl, exec, webhook, ..."]
+  end
+  wait -->|"restricted SSH key, forced command"| watch
+  adapter --> human["You, a chat, a script or a webhook"]
 ```
 
 ## What it is, in one line each
@@ -174,16 +176,16 @@ enough.
 
 | Document | Contents |
 |---|---|
-| docs/concept.md | the problem, the design, what ackbird is not |
-| docs/setup.md | the full walkthrough: coordinator, senders, both boundaries, scheduling, uninstall |
-| docs/operations.md | incidents, doctor, reconcile, key rotation, updates, backup |
-| docs/adapters.md | the wake adapter contract, the bundled adapters, writing your own |
-| docs/config.md | the configuration file |
-| docs/checks.md | mail-classify, reconcile, watchdog, verify, incident, selftest, doctor, bench |
-| docs/security-model.md | what the boundary protects, how, and its stated limits |
-| docs/protocol.md | the envelope, identifiers, delivery and state semantics (normative) |
-| spec/ | JSON Schemas, the wait protocol and the wake adapter contract (normative) |
+| [docs/concept.md](docs/concept.md) | the problem, the design, what ackbird is not |
+| [docs/setup.md](docs/setup.md) | the full walkthrough: coordinator, senders, both boundaries, scheduling, uninstall |
+| [docs/operations.md](docs/operations.md) | incidents, doctor, reconcile, key rotation, updates, backup |
+| [docs/adapters.md](docs/adapters.md) | the wake adapter contract, the bundled adapters, writing your own |
+| [docs/config.md](docs/config.md) | the configuration file |
+| [docs/checks.md](docs/checks.md) | mail-classify, reconcile, watchdog, verify, incident, selftest, doctor, bench |
+| [docs/security-model.md](docs/security-model.md) | what the boundary protects, how, and its stated limits |
+| [docs/protocol.md](docs/protocol.md) | the envelope, identifiers, delivery and state semantics (normative) |
+| [spec/](spec/) | JSON Schemas, the wait protocol and the wake adapter contract (normative) |
 
 ## License
 
-MIT. See LICENSE.
+MIT. See [LICENSE](LICENSE).
